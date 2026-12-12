@@ -1,0 +1,463 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 1dc6cb9..2e17949 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -3982,6 +3982,14 @@ dependencies = [
+  "libc",
+ ]
+ 
++[[package]]
++name = "mark-ui"
++version = "0.1.1"
++dependencies = [
++ "gpui-base",
++ "gpui-pre",
++]
++
+ [[package]]
+ name = "markdown"
+ version = "1.0.0"
+@@ -8967,6 +8975,7 @@ dependencies = [
+  "gpui-pre-platform",
+  "hex",
+  "image",
++ "mark-ui",
+  "objc",
+  "percent-encoding",
+  "raw-window-handle",
+diff --git a/crates/zmark_app/Cargo.toml b/crates/zmark_app/Cargo.toml
+index e1a736d..c244445 100644
+--- a/crates/zmark_app/Cargo.toml
++++ b/crates/zmark_app/Cargo.toml
+@@ -9,6 +9,7 @@ publish = false
+ test-observation = ["zmark_core/test-observation"]
+ 
+ [dependencies]
++mark-ui = { path = "../../../MarkUI", features = ["rem16"] }
+ zmark_core = { path = "../zmark_core" }
+ gpui = { package = "gpui-pre", version = "=0.3.16", default-features = false, features = ["font-kit", "wayland", "x11", "windows-manifest"] }
+ gpui-component = { version = "=0.13.0", default-features = false, features = ["gpui-pre"] }
+diff --git a/crates/zmark_app/src/views/settings.rs b/crates/zmark_app/src/views/settings.rs
+index 870b0d9..9ac4b2b 100644
+--- a/crates/zmark_app/src/views/settings.rs
++++ b/crates/zmark_app/src/views/settings.rs
+@@ -57,56 +57,40 @@ enum FontRole {
+     Code,
+ }
+ 
+-/// Settings design tokens. Every settings control takes its size, radius and
+-/// spacing from here; see `docs/design/settings-ui.md`.
++use mark_ui::controls::{
++    render_section_title, render_help_text, render_setting_row, render_section,
++    render_setting_group, render_secondary_button, render_text_button,
++    render_control_track, render_segment,
++};
++use mark_ui::Theme;
++
+ mod tokens {
+-    /// Height of buttons, segmented controls and key caps.
+-    pub const CONTROL_H: f32 = 28.0;
+-    /// Horizontal padding inside buttons and key caps.
+-    pub const CONTROL_PX: f32 = 12.0;
+-    /// Minimum key-cap width, so caps line up down the right edge.
++    pub use mark_ui::tokens::*;
+     pub const KEYCAP_MIN_W: f32 = 88.0;
+-    /// Radius of controls (button, segment track, key cap, list item).
+-    pub const RADIUS: f32 = 6.0;
+-    /// Radius of a segment thumb, so it nests inside the track's 2px inset.
+-    pub const RADIUS_INNER: f32 = 4.0;
+-    /// Radius of cards (setting groups, palette swatches, custom editor).
+-    pub const RADIUS_CARD: f32 = 8.0;
+-    /// Inset between a segment track and its thumb.
+-    pub const TRACK_INSET: f32 = 2.0;
+-    /// Inset inside a card, used both horizontally (card edge to text and to
+-    /// the trailing control) and vertically (row edge to a 28px control), so a
+-    /// control sits the same distance from the card's top and right edges.
+-    pub const CARD_PX: f32 = 12.0;
+-    /// Vertical padding of one setting row; equal to `CARD_PX`.
+-    pub const ROW_PY: f32 = CARD_PX;
+-    /// Page title size.
+-    pub const TEXT_TITLE: f32 = 20.0;
+-    /// Gap between a section title and its card.
+-    pub const TITLE_GAP: f32 = 6.0;
+-    /// Gap between sections on a page.
+-    pub const SECTION_GAP: f32 = 20.0;
+-    /// Text sizes: row label, body/description, small badge.
+-    pub const TEXT_LABEL: f32 = 13.0;
+-    pub const TEXT_BODY: f32 = 12.0;
+-    pub const TEXT_SMALL: f32 = 11.0;
+ }
+ use tokens as tk;
+ 
+-/// Settings color roles derived from the active theme. Controls use these
+-/// names instead of ad-hoc opacities.
+-trait SettingsColors {
+-    /// Card fill: one step off the content background.
+-    fn card_bg(&self) -> Hsla;
+-    /// Hairline used for card borders and row dividers.
+-    fn hairline(&self) -> Hsla;
+-    /// Fill of a neutral button or key cap at rest.
+-    fn control_bg(&self) -> Hsla;
+-    /// Fill of a neutral button or key cap under the pointer.
+-    fn control_hover_bg(&self) -> Hsla;
+-}
+-
+-impl SettingsColors for ThemeColors {
++impl Theme for ThemeColors {
++    fn accent(&self) -> Hsla { self.accent }
++    fn text_muted(&self) -> Hsla { self.text_muted }
++    fn text_primary(&self) -> Hsla { self.text_primary }
++    fn card_border(&self) -> Hsla { self.hairline() }
++    fn card_shadow(&self) -> Vec<BoxShadow> { vec![] }
++    fn thumb_shadow(&self) -> Vec<BoxShadow> { vec![BoxShadow {
++        color: rgba(0x00000015).into(),
++        offset: point(px(0.), px(1.)),
++        blur_radius: px(2.),
++        spread_radius: px(0.),
++        inset: false,
++    }] }
++    fn thumb_border(&self) -> Hsla { self.segmented_thumb_border() }
++    fn danger(&self) -> Hsla { self.destructive_text() }
++    fn destructive_text(&self) -> Hsla { self.destructive_text() }
++    fn on_accent_text(&self) -> Hsla { self.selection_text() }
++    fn segmented_thumb_bg(&self) -> Hsla { self.segmented_thumb_bg() }
++    fn segmented_thumb_text(&self) -> Hsla { self.segmented_thumb_text() }
++    fn segmented_inactive_text(&self) -> Hsla { self.segmented_inactive_text() }
++    fn hover_bg(&self) -> Hsla { self.hover_bg() }
+     fn card_bg(&self) -> Hsla {
+         self.paper_ink(0.055, 0.035)
+     }
+@@ -1389,228 +1373,8 @@ where
+     }
+ }
+ 
+-/// Section heading shared by every settings page.
+-fn render_section_title(text: impl Into<SharedString>, theme: &ThemeColors) -> impl IntoElement {
+-    div()
+-        .text_size(ui_rem(tk::TEXT_BODY))
+-        .font_weight(FontWeight::MEDIUM)
+-        .text_color(theme.text_muted)
+-        .child(text.into())
+-}
+-
+-/// Plain body/help text under a section title.
+-fn render_help_text(text: impl Into<SharedString>, theme: &ThemeColors) -> impl IntoElement {
+-    div()
+-        .text_size(ui_rem(tk::TEXT_BODY))
+-        .text_color(theme.text_muted)
+-        .child(text.into())
+-}
+-
+-/// One settings row: label (+ optional description) on the left, a control on the right.
+-fn render_setting_row(
+-    label: impl Into<SharedString>,
+-    desc: Option<SharedString>,
+-    trailing: impl IntoElement,
+-    theme: &ThemeColors,
+-) -> impl IntoElement {
+-    div()
+-        .w_full()
+-        .py(ui_rem(tk::ROW_PY))
+-        .flex()
+-        .flex_wrap()
+-        .items_center()
+-        .justify_between()
+-        .gap_x_4()
+-        .gap_y_2()
+-        .child(
+-            // flex_1 gives the label column a definite width so long descriptions wrap
+-            // instead of pushing the control past the card edge.
+-            div()
+-                .flex_1()
+-                .flex()
+-                .flex_col()
+-                .gap_0p5()
+-                .min_w(ui_rem(96.))
+-                .child(
+-                    div()
+-                        .text_size(ui_rem(tk::TEXT_LABEL))
+-                        .text_color(theme.text_primary)
+-                        .child(label.into()),
+-                )
+-                .when_some(desc, |el, desc| {
+-                    el.child(
+-                        div()
+-                            .text_size(ui_rem(tk::TEXT_BODY))
+-                            .text_color(theme.text_muted)
+-                            .child(desc),
+-                    )
+-                }),
+-        )
+-        .child(div().max_w_full().flex_shrink_0().child(trailing))
+-}
+-
+-/// A section: optional title above one card. The card is a fill only (no
+-/// outline), so controls inside it never sit in a frame within a frame.
+-fn render_section(
+-    title: Option<SharedString>,
+-    body: impl IntoElement,
+-    theme: &ThemeColors,
+-) -> impl IntoElement {
+-    div()
+-        .flex()
+-        .flex_col()
+-        .gap(ui_rem(tk::TITLE_GAP))
+-        .when_some(title, |el, title| el.child(render_section_title(title, theme)))
+-        .child(body)
+-}
+-
+-/// A card of setting rows separated by hairlines.
+-fn render_setting_group(
+-    title: Option<SharedString>,
+-    rows: Vec<AnyElement>,
+-    theme: &ThemeColors,
+-) -> impl IntoElement {
+-    let count = rows.len();
+-    render_section(
+-        title,
+-        div()
+-            .flex()
+-            .flex_col()
+-            .px(ui_rem(tk::CARD_PX))
+-            .rounded(ui_rem(tk::RADIUS_CARD))
+-            .bg(theme.card_bg())
+-            .children(rows.into_iter().enumerate().map(|(i, row)| {
+-                div()
+-                    .when(i + 1 < count, |el| el.border_b_1().border_color(theme.hairline()))
+-                    .child(row)
+-            })),
+-        theme,
+-    )
+-}
+-
+-/// Neutral button: filled, no outline, fixed control height.
+-fn render_secondary_button<F>(
+-    id: &'static str,
+-    label: impl Into<SharedString>,
+-    theme: &ThemeColors,
+-    handler: F,
+-) -> impl IntoElement
+-where
+-    F: Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+-{
+-    div()
+-        .id(id)
+-        .h(ui_rem(tk::CONTROL_H))
+-        .px(ui_rem(tk::CONTROL_PX))
+-        .rounded(ui_rem(tk::RADIUS))
+-        .flex()
+-        .items_center()
+-        .justify_center()
+-        .bg(theme.control_bg())
+-        .text_size(ui_rem(tk::TEXT_BODY))
+-        .font_weight(FontWeight::MEDIUM)
+-        .text_color(theme.text_primary)
+-        .cursor_pointer()
+-        .hover(|s| s.bg(theme.control_hover_bg()))
+-        .on_mouse_down(MouseButton::Left, handler)
+-        .child(label.into())
+-}
+-
+-/// Text-only button for low-emphasis actions (reset, cancel).
+-fn render_text_button<F>(
+-    id: SharedString,
+-    label: impl Into<SharedString>,
+-    theme: &ThemeColors,
+-    handler: F,
+-) -> impl IntoElement
+-where
+-    F: Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+-{
+-    div()
+-        .id(id)
+-        .h(ui_rem(tk::CONTROL_H))
+-        .px_2()
+-        .rounded(ui_rem(tk::RADIUS))
+-        .flex()
+-        .items_center()
+-        .text_size(ui_rem(tk::TEXT_BODY))
+-        .text_color(theme.text_muted)
+-        .cursor_pointer()
+-        .hover(|s| s.bg(theme.hover_bg()).text_color(theme.text_primary))
+-        .on_mouse_down(MouseButton::Left, handler)
+-        .child(label.into())
+-}
+-
+-fn render_control_track(theme: &ThemeColors) -> Div {
+-    div()
+-        .h(ui_rem(tk::CONTROL_H))
+-        .p(ui_rem(tk::TRACK_INSET))
+-        .rounded(ui_rem(tk::RADIUS))
+-        .bg(theme.control_bg())
+-        .flex()
+-        .gap(ui_rem(tk::TRACK_INSET))
+-}
+-
+-/// Segmented control track. Children are [`render_segment`]s; `active` is the index of
+-/// the selected one among `count` equal options (none when the value matches no option).
+-/// The selected thumb is a `SlideThumb` that eases between options.
+ fn render_segmented(id: &'static str, active: Option<usize>, count: usize, theme: &ThemeColors) -> Div {
+-    render_control_track(theme)
+-        .w_full()
+-        .relative()
+-        .max_w_full()
+-        .when_some(active, |track, index| {
+-            track.child(
+-                crate::views::slide_thumb::SlideThumb::new(
+-                    id,
+-                    index,
+-                    crate::views::slide_thumb::SlotLayout::Equal { count },
+-                    div()
+-                        .size_full()
+-                        .rounded(ui_rem(tk::RADIUS_INNER))
+-                        .bg(theme.segmented_thumb_bg())
+-                        .shadow_xs(),
+-                )
+-                .inset(tk::TRACK_INSET)
+-                .gap(tk::TRACK_INSET),
+-            )
+-        })
+-}
+-
+-/// One option of a segmented control. The selected thumb is a raised fill
+-/// with a soft shadow instead of an outline.
+-fn render_segment<F>(
+-    id: SharedString,
+-    label: impl Into<SharedString>,
+-    active: bool,
+-    theme: &ThemeColors,
+-    handler: F,
+-) -> impl IntoElement
+-where
+-    F: Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+-{
+-    let sel = id.to_string();
+-    let base = div()
+-        .id(id)
+-        .debug_selector(move || sel.clone())
+-        .flex_1()
+-        .h_full()
+-        .rounded(ui_rem(tk::RADIUS_INNER))
+-        .text_size(ui_rem(tk::TEXT_BODY))
+-        .cursor_pointer()
+-        .flex()
+-        .items_center()
+-        .justify_center()
+-        .on_mouse_down(MouseButton::Left, handler)
+-        .child(label.into());
+-    if active {
+-        // The raised fill is the track's sliding thumb, not this segment.
+-        base.text_color(theme.segmented_thumb_text())
+-            .font_weight(FontWeight::MEDIUM)
+-    } else {
+-        base.text_color(theme.segmented_inactive_text())
+-            .hover(|s| s.text_color(theme.text_primary))
+-    }
++    mark_ui::controls::render_segmented(id, active, count, false, theme)
+ }
+ 
+ fn render_ios_toggle<F>(
+@@ -1622,32 +1386,7 @@ fn render_ios_toggle<F>(
+ where
+     F: Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+ {
+-    let track_bg = if active {
+-        theme.accent
+-    } else if theme.uses_light_paper() {
+-        theme.control_bg()
+-    } else {
+-        theme.control_selection_bg()
+-    };
+-    div()
+-        .w(ui_rem(36.))
+-        .h(ui_rem(20.))
+-        .p(ui_rem(2.))
+-        .rounded_full()
+-        .bg(track_bg)
+-        .text_color(theme.selection_text())
+-        .cursor_pointer()
+-        .relative()
+-        .on_mouse_down(MouseButton::Left, handler)
+-        .child(
+-            crate::views::slide_thumb::SlideThumb::new(
+-                id,
+-                usize::from(active),
+-                crate::views::slide_thumb::SlotLayout::Row { width: 16.0 },
+-                div().size_full().rounded_full().bg(rgb(0xffffff)).shadow_sm(),
+-            )
+-            .inset(2.0),
+-        )
++    mark_ui::controls::render_ios_toggle(id, active, false, false, theme, handler)
+ }
+ 
+ struct CustomThemeEditorProps<'a> {
+@@ -2006,14 +1745,14 @@ fn render_appearance_tab(
+                     )
+                     .w(ui_rem(200.))
+                     .child(render_segment(
+-                        "text_selection_system".into(),
++                        "text_selection_system",
+                         strings.text_selection_system,
+                         text_selection_color == TextSelectionColor::System,
+                         theme,
+                         move |_, window, cx| on_sel_system(TextSelectionColor::System, window, cx),
+                     ))
+                     .child(render_segment(
+-                        "text_selection_theme".into(),
++                        "text_selection_theme",
+                         strings.text_selection_theme,
+                         text_selection_color == TextSelectionColor::Theme,
+                         theme,
+@@ -2074,7 +1813,7 @@ fn render_display_tab(
+                         .children(reading_modes.into_iter().map(|(mode_opt, key, label)| {
+                             let on_set = on_set_reading_mode.clone();
+                             render_segment(
+-                                format!("reading_mode_{key}").into(),
++                                format!("reading_mode_{key}"),
+                                 label,
+                                 reading_mode == mode_opt,
+                                 theme,
+@@ -2149,14 +1888,14 @@ fn render_editor_save_tab(
+             render_segmented("seg_tab_size", [2usize, 4].iter().position(|v| *v == tab_size), 2, theme)
+                 .w(ui_rem(168.))
+                 .child(render_segment(
+-                    "tab_size_2".into(),
++                    "tab_size_2",
+                     "2",
+                     tab_size == 2,
+                     theme,
+                     move |_, window, cx| t_ts2(2, window, cx),
+                 ))
+                 .child(render_segment(
+-                    "tab_size_4".into(),
++                    "tab_size_4",
+                     "4",
+                     tab_size == 4,
+                     theme,
+@@ -2173,7 +1912,7 @@ fn render_editor_save_tab(
+                 .children([1.3f32, 1.4, 1.5, 1.6, 1.7].into_iter().map(|lh_opt| {
+                     let on_set = on_set_line_height.clone();
+                     render_segment(
+-                        format!("line_height_{lh_opt:.1}").into(),
++                        format!("line_height_{lh_opt:.1}"),
+                         format!("{lh_opt:.1}"),
+                         (line_height - lh_opt).abs() < 0.05,
+                         theme,
+@@ -2191,7 +1930,7 @@ fn render_editor_save_tab(
+                 .children(col_presets.into_iter().map(|w_opt| {
+                     let on_set = on_set_column_width.clone();
+                     render_segment(
+-                        format!("column_width_{w_opt:.0}").into(),
++                        format!("column_width_{w_opt:.0}"),
+                         format!("{w_opt:.0}"),
+                         !preview_full_width && (column_width - w_opt).abs() < 0.5,
+                         theme,
+@@ -2199,7 +1938,7 @@ fn render_editor_save_tab(
+                     )
+                 }))
+                 .child(render_segment(
+-                    "column_width_full".into(),
++                    "column_width_full",
+                     strings.column_width_full,
+                     preview_full_width,
+                     theme,

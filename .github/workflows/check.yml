@@ -11,6 +11,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check && cargo fmt --manifest-path gallery/Cargo.toml --check
       - run: cargo test --locked
+      - run: cargo test --locked --features rem16
       - run: cargo check --locked --manifest-path gallery/Cargo.toml
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
