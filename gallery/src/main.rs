@@ -187,6 +187,10 @@ fn main() {
     gpui_platform::application().run(|cx| {
         let opening = cx.open_window(
             WindowOptions {
+                titlebar: Some(TitlebarOptions {
+                    title: Some("Mark UI".into()),
+                    ..Default::default()
+                }),
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                     None,
                     size(px(680.), px(450.)),
@@ -199,8 +203,12 @@ fn main() {
                 cx.new(|_| Gallery::default())
             },
         );
-        cx.spawn(async move |_| {
-            opening.await.expect("open gallery");
+        cx.spawn(async move |cx| {
+            let handle = opening.await.expect("open gallery");
+            let _ = handle.update(cx, |_, window, cx| {
+                window.activate_window();
+                cx.activate(true);
+            });
         })
         .detach();
         cx.activate(true);
